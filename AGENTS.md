@@ -26,42 +26,27 @@ then `--selftest` on `windows-latest`, for pushes to `main` and for pull request
 stops the running instance first, because Windows locks a running executable; add
 `-Restart` to start it again afterwards. It also tells the shell that the exe's
 icon changed (`SHUpdateImage`), because the icon cache is keyed by path and would
-otherwise keep the old artwork on the shortcut.
+otherwise keep the old artwork on the shortcut (Windows 11 10.0.26300).
 
 `scripts\make-icon.ps1` regenerates `assets/app.ico`. The file is committed, so
 this only runs when the artwork changes. Frames up to 128 px are DIBs because
-System.Drawing on .NET Framework renders PNG-compressed frames as garbage; the
-256 px frame stays PNG.
+System.Drawing on Windows PowerShell 5.1 / .NET Framework 4.8 renders
+PNG-compressed frames as garbage; the 256 px frame stays PNG.
 
 ## Layout
 
-C# files below live under `src/CornerActions/`.
+All C# sources live flat under `src/CornerActions/`; artwork is `assets/app.ico`
+(shared by the exe icon and embedded tray icon). Key boundaries:
 
-| File | Responsibility |
+| File | Role |
 | --- | --- |
-| `Program.cs` | Entry point, console attachment, single instance, mode dispatch |
-| `SingleInstance.cs` | Per-session mutex that keeps a second copy from starting |
 | `NativeMethods.cs` | Every P/Invoke the app uses, and nothing else |
-| `AppIcon.cs` | Loads the tray icon from the embedded `assets/app.ico` |
-| `StartupOptions.cs` | `--selftest`, `--e2e`, `--dry-run`, `--verbose`, `--help` |
 | `TrayAppContext.cs` | Tray icon, 50 ms polling loop, monitor cache, session guards |
-| `TrayMenu.cs` | Win32 popup menu: builds the `HMENU` and runs `TrackPopupMenuEx` |
-| `CornerDetector.cs` | Pure dwell / hysteresis / cooldown state machine |
-| `WakeGuard.cs` | Pure accidental-wake state machine (re-turns off display on brief bumps) |
-| `MonitorLayout.cs` | `EnumDisplayMonitors` enumeration, scope filter, shared corners, DPI scaling |
-| `SessionState.cs` | Locked / full-screen / presentation guard, mouse-button guard |
-| `DisplayPower.cs` | `WM_SYSCOMMAND` + `SC_MONITORPOWER` to the app's own window |
-| `AppConfig.cs` | JSON settings, clamping, atomic save |
-| `Strings.cs` | English and Simplified Chinese UI text |
-| `Log.cs` | English, size-capped file log that never throws |
-| `AutoStart.cs` | `HKCU\...\Run` entry |
+| `TrayMenu.cs` | Win32 `HMENU` popup menu via `TrackPopupMenuEx` |
+| `CornerDetector.cs` / `WakeGuard.cs` | Pure dwell/hysteresis/cooldown and accidental-wake state machines |
+| `MonitorLayout.cs` / `SessionState.cs` | `EnumDisplayMonitors` DPI/shared-corner layout and locked/full-screen/mouse guards |
 | `MessageWindow.cs` | Hidden window for `TaskbarCreated`, second-copy notice, power broadcasts, and Raw Input |
-| `SelfTest.cs` | Assertions over `CornerDetector`, `WakeGuard`, `MonitorLayout`, `Strings`, `AppIcon`, `TrayMenu` |
-| `E2ERunner.cs` | Dry-run drive of the real app with a parked pointer |
-| `build.ps1` | Publishes `CornerActions.exe` into `dist/` (framework-dependent or `-SelfContained`) |
-| `scripts/deploy.ps1` | Installs the published exe, refreshes the desktop shortcut and its cached icon |
-| `scripts/make-icon.ps1` | Regenerates `assets/app.ico` |
-| `assets/app.ico` | The one copy of the artwork: exe icon and tray icon |
+| `SelfTest.cs` / `E2ERunner.cs` | Built-in assertions (`--selftest`) and live dry-run pointer test (`--e2e`) |
 
 ## Invariants
 
@@ -73,8 +58,8 @@ C# files below live under `src/CornerActions/`.
   `_firedCorner` and cooldown intact across wake-cancelling clicks, transient
   suppression, and unchanged `DisplaySettingsChanged` layout rebuilds.
 - All geometry is physical pixels, because the app is `PerMonitorV2`
-  (`ApplicationHighDpiMode`). Never mix in logical units. WFO0003 forbids putting
-  DPI settings back into `app.manifest`.
+  (`ApplicationHighDpiMode`). Never mix in logical units. WFO0003 (.NET 9+,
+  verified on SDK 11.0.100) forbids putting DPI settings in `app.manifest`.
 - Rebuild the monitor cache on `TaskbarCreated` (which also re-adds the tray
   icon) and on `DisplaySettingsChanged` (flagged and rebuilt on the next tick).
 - Session guards run before detection (polled at most every 250 ms; resets the
@@ -84,24 +69,25 @@ C# files below live under `src/CornerActions/`.
   `QUNS_RUNNING_D3D_FULL_SCREEN`, but deliberately not on `QUNS_BUSY`: that value
   also covers ordinary full-screen windows, and a full-screen terminal or video
   player is where a user actually reaches for the corner. Decided after a live
-  test with a full-screen Windows Terminal.
+  test with a full-screen Windows Terminal 1.25 on Windows 11 10.0.26300.
 - The action is one `SC_MONITORPOWER=2` sent to the app's own hidden window,
   never `HWND_BROADCAST`: a broadcast reaches every app on the desktop and waits
   on each of them. Log a failure and move on; never retry in a loop.
 - Logging must never throw into the caller, and must stay in English.
-- Log lines are `{utc} {LEVEL} key=value ...` with lowercase keys; free text is
+- Log lines are `{utc} {LEVEL} key=value ...` with camelCase keys; free text is
   quoted and only used where a key cannot carry the meaning:
   `trigger corner=top-left action=monitor-off result=ok`,
   `wake-guard state=verifying holdMs=1000`,
   `layout reason=startup scope=primary monitors=1`, `e2e start ... quns=2`, and
   (verbose only) `suppressed session=True mouseDown=False`,
   `cursor x=1 y=1 corner=none`.
-- UI text lives only in `Strings.cs`; Chinese is chosen by system language with
-  English as the fallback.
+- UI text lives only in `Strings.cs`; unless overridden by `language`, Chinese
+  is chosen by system language with English as the fallback.
 - Do not add configuration keys for timing internals. Poll interval, cooldown and
   hysteresis are fixed on purpose; a user cannot reason about them and the wrong
   value produces "it fires twice" bugs.
-- The `Timer` polls at 50 ms only while detection or wake verification is active.
+- The `Timer` polls at 50 ms only while detection,
+  `WakeGuardState.ArmedPendingOff`, or wake verification is active.
   It stops completely (0 Hz) while disabled or in `WakeGuardState.DisplayOff`,
   and drops to 1 s during suppressed sessions: a tray app waking a full-screen
   game 20 times a second is exactly the kind of thing users blame for lost frames.
@@ -153,12 +139,15 @@ turns off their screen.
   sends no notification when a full-screen app starts or stops, so it has to be
   polled: <https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shqueryusernotificationstate>
 - `GetDpiForMonitor` is documented as "not DPI aware"; it still reports the real
-  per-monitor DPI for a `PerMonitorV2` process, which is why it is used here:
+  per-monitor DPI for a `PerMonitorV2` process (Windows 11 10.0.26300), which is
+  why it is used here:
   <https://learn.microsoft.com/windows/win32/api/shellscalingapi/nf-shellscalingapi-getdpiformonitor>
 - The tray menu is a Win32 `HMENU`, not a `ContextMenuStrip`: ToolStrip paints its
-  own Office-era chrome and ignores the shell's theme. `SetForegroundWindow`
-  before and `PostMessage(WM_NULL)` after are not optional - without them the menu
-  does not dismiss when the user clicks elsewhere.
+  own Office-era chrome and ignores the shell's theme (Windows 11 10.0.26300,
+  .NET 11.0.100). `SetForegroundWindow`
+  before (so clicking elsewhere dismisses the menu) and `PostMessage(WM_NULL)`
+  after (to force a task switch after the menu closes) are not optional:
+  <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-trackpopupmenuex>
 - The `Run` value is a command line limited to 260 characters and may be started
   late by the system: <https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys>
 - `GUID_SESSION_DISPLAY_STATUS` (`RegisterPowerSettingNotification`) and
@@ -168,14 +157,20 @@ turns off their screen.
   <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registersuspendresumenotification>
 - `RegisterRawInputDevices` (`RIDEV_INPUTSINK`; unregistered via `RIDEV_REMOVE`
   with `hwndTarget = NULL`) delivers background `WM_INPUT`, but UIPI withholds it
-  over elevated foreground windows; `GetCursorPos` delta and `AnyMouseButtonDown`
-  polling cover that gap:
-  <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerrawinputdevices>
+  over elevated foreground windows (Windows 11 10.0.26300); `GetCursorPos` delta
+  polling covers sustained mouse movement there, while background key presses and
+  clicks remain blocked (`GetAsyncKeyState` also returns `0` under UIPI, so
+  `AnyMouseButtonDown` polling is a non-elevated fallback):
+  <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerrawinputdevices>,
+  <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getasynckeystate>
 
 ## Open questions
 
-- Dark mode for the tray menu would need the undocumented `SetPreferredAppMode`
-  (uxtheme ordinal 135) or `SetWindowCompositionAttribute`. The owner runs the
-  light theme, so nothing here has been tested in dark mode.
-- `monitors: "all"` is covered by unit checks only; it has never run on a real
-  multi-monitor desktop.
+- As of v0.1.0 (2026-12, Windows 11 10.0.26300 / .NET 11.0.100), dark mode for
+  the Win32 `HMENU` tray menu is untested (the owner runs light theme): it likely
+  still needs the undocumented `SetPreferredAppMode` / `FlushMenuThemes`
+  (`uxtheme` ordinals 135/136, Windows 10 1903+); whether WinForms'
+  `Application.SetColorMode(SystemColorMode.System)` styles a raw
+  `TrackPopupMenuEx` menu has not been tested.
+- As of v0.1.0 (2026-12), `monitors: "all"` is covered by `--selftest` checks
+  only; it has not been verified on a real multi-monitor desktop.

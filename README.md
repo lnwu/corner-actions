@@ -16,13 +16,14 @@ corner of the screen and the display turns off.
 
 ## 📦 Install
 
-Windows 10 or 11, x64. Running it needs the
-[.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)
-(`winget install Microsoft.DotNet.DesktopRuntime.11`); building it also needs the
+Windows 10 or 11, x64. Building it needs the
 [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
-(`winget install Microsoft.DotNet.SDK.11`).
+(`winget install Microsoft.DotNet.SDK.11`, which includes the Desktop Runtime);
+running a pre-built copy only needs the
+[.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)
+(`winget install Microsoft.DotNet.DesktopRuntime.11`).
 
-No release yet, so build it once:
+Build and install from source:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -30,8 +31,9 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1
 ```
 
 That installs to `%LOCALAPPDATA%\Programs\CornerActions` and adds a **Corner
-Actions** desktop shortcut. Updating is the same `deploy.ps1` again. For build
-options, tests, and internals, see [AGENTS.md](AGENTS.md).
+Actions** desktop shortcut. Updating runs the same `build.ps1` and
+`scripts\deploy.ps1` commands (pass `-Restart` to `deploy.ps1` to relaunch).
+For build options, tests, and internals, see [AGENTS.md](AGENTS.md).
 
 ## ✋ Use it
 
@@ -66,8 +68,8 @@ are fixed on purpose.
   is `all`. With `all`, a top corner that touches another monitor is skipped,
   because the pointer slides across it; with `primary`, such a corner still
   works but is easy to overshoot.
-- Idle cost is about 0.2% of one core. While a full-screen game or the lock
-  screen is in front, polling drops to once a second.
+- Idle cost is about 0.2% of one core. While an exclusive full-screen game or
+  the lock screen is in front, polling drops to once a second.
 - On Windows, a brief mouse bump still wakes the display momentarily before
   turning it back off, because Windows wakes the monitor in the kernel before
   user-mode apps see input. Over an elevated (Admin) foreground window,
