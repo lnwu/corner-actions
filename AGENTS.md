@@ -5,18 +5,18 @@ Tray-only Windows app: rest the pointer in a top corner and the display turns of
 
 ## Build, test, deploy
 
-The project targets `net10.0-windows` and builds from any OS with the .NET 10 SDK
+The project targets `net11.0-windows` and builds from any OS with the .NET 11 SDK
 (`EnableWindowsTargeting` restores the Windows targeting packs on Linux and macOS).
-`global.json` asks for 10.0.100 with `rollForward: latestFeature`, so any .NET 10
-SDK works and .NET 9 or older is rejected on purpose.
+`global.json` asks for 11.0.100 with `rollForward: latestFeature`, so any .NET 11
+SDK works and .NET 10 or older is rejected on purpose.
 
 ```bash
 dotnet build src/CornerActions/CornerActions.csproj
-dotnet publish src/CornerActions/CornerActions.csproj -c Release -o dist   # ~540 KB, needs .NET 10 Desktop Runtime
+dotnet publish src/CornerActions/CornerActions.csproj -c Release -o dist   # ~500 KB, needs .NET 11 Desktop Runtime
 ```
 
 On Windows, `.\build.ps1` does the same and `.\build.ps1 -SelfContained` bundles
-the runtime (~47 MB, extracted to `%TEMP%\.net` on first launch).
+the runtime (~50 MB, extracted to `%TEMP%\.net` on first launch).
 
 CI (`.github/workflows/ci.yml`) runs the Release build with `-warnaserror` and
 then `--selftest` on `windows-latest`, for pushes to `main` and for pull requests.

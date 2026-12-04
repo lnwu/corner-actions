@@ -23,6 +23,6 @@ jobs:
       - name: Self-test
         shell: pwsh
         run: |
-          $exe = "src/CornerActions/bin/Release/net10.0-windows/win-x64/CornerActions.exe"
+          $exe = "src/CornerActions/bin/Release/net11.0-windows/win-x64/CornerActions.exe"
           $process = Start-Process -FilePath $exe -ArgumentList "--selftest" -NoNewWindow -Wait -PassThru
           exit $process.ExitCode

@@ -3,9 +3,9 @@
     Publishes CornerActions.exe into dist/.
 
 .DESCRIPTION
-    The default build is framework dependent: about 540 KB and it needs the
-    .NET 10 Desktop Runtime on the target machine. Use -SelfContained for a
-    portable single file that bundles the runtime (about 47 MB after
+    The default build is framework dependent: about 500 KB and it needs the
+    .NET 11 Desktop Runtime on the target machine. Use -SelfContained for a
+    portable single file that bundles the runtime (about 50 MB after
     compression, extracted to %TEMP%\.net on first launch).
 
 .EXAMPLE

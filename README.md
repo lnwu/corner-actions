@@ -14,10 +14,10 @@ corner of the screen and the display turns off.
 ## 📦 Install
 
 Windows 10 or 11, x64. Running it needs the
-[.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)
-(`winget install Microsoft.DotNet.DesktopRuntime.10`); building it also needs the
-[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-(`winget install Microsoft.DotNet.SDK.10`).
+[.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)
+(`winget install Microsoft.DotNet.DesktopRuntime.11`); building it also needs the
+[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
+(`winget install Microsoft.DotNet.SDK.11`).
 
 No release yet, so build it once:
 
