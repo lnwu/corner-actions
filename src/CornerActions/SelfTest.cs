@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace CornerActions;
 
 /// <summary>
@@ -184,6 +186,248 @@ internal static class SelfTest
 
         // Corner size never collapses to zero, even for a 1 DIP configuration.
         Check("corner size clamps to 2 px", MonitorLayout.CornerSizePx(primary[0], 1) == 2);
+
+        // ResetDwell cancels an in-progress dwell without clearing a latched corner or cooldown.
+        detector = NewDetector();
+        detector.Evaluate(primary, true, true, 2, 2, 0);
+        detector.Evaluate(primary, true, true, 2, 2, 200);
+        detector.ResetDwell();
+        Check("ResetDwell cancels in-progress dwell",
+            detector.Evaluate(primary, true, true, 2, 2, 350) == HotCorner.None);
+        Check("restarted dwell not yet elapsed after ResetDwell",
+            detector.Evaluate(primary, true, true, 2, 2, 649) == HotCorner.None);
+        Check("restarted dwell fires 300 ms after ResetDwell",
+            detector.Evaluate(primary, true, true, 2, 2, 650) == HotCorner.TopLeft);
+
+        detector = NewDetector();
+        detector.Evaluate(primary, true, true, 2, 2, 0);
+        Check("ResetDwell latch check initial fire",
+            detector.Evaluate(primary, true, true, 2, 2, 300) == HotCorner.TopLeft);
+        detector.ResetDwell();
+        Check("ResetDwell keeps parked corner latched at 600 ms",
+            detector.Evaluate(primary, true, true, 2, 2, 600) == HotCorner.None);
+        Check("ResetDwell keeps parked corner latched at 5000 ms",
+            detector.Evaluate(primary, true, true, 2, 2, 5000) == HotCorner.None);
+
+        detector = NewDetector();
+        detector.Evaluate(primary, true, true, 2, 2, 0);
+        detector.Evaluate(primary, true, true, 2, 2, 300);
+        detector.ResetDwell();
+        detector.Evaluate(primary, true, true, 200, 200, 400);
+        detector.Evaluate(primary, true, true, 2, 2, 500);
+        Check("ResetDwell preserves cooldown on quick re-entry",
+            detector.Evaluate(primary, true, true, 2, 2, 800) == HotCorner.None);
+        Check("preserved cooldown still allows firing once elapsed",
+            detector.Evaluate(primary, true, true, 2, 2, 2300) == HotCorner.TopLeft);
+
+        // WakeGuard: disabled when wakeHoldMs is zero or negative.
+        var guard = new WakeGuard(0);
+        guard.OnCornerDisplayOff(0);
+        Check("wake guard disabled at 0 ms stays Idle", guard.State == WakeGuardState.Idle);
+
+        guard = new WakeGuard(-100);
+        guard.OnCornerDisplayOff(0);
+        Check("wake guard disabled at negative ms stays Idle", guard.State == WakeGuardState.Idle);
+
+        // Idle guard ignores display power transitions (Windows idle off is never guarded).
+        guard = new WakeGuard(1000);
+        Check("Idle guard ignores DisplayStatus.Off",
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, 100) == WakeGuardTransition.None &&
+            guard.State == WakeGuardState.Idle);
+        Check("Idle guard ignores DisplayStatus.On",
+            guard.OnDisplayStatusChanged(DisplayStatus.On, 200) == WakeGuardTransition.None &&
+            guard.State == WakeGuardState.Idle);
+
+        // ArmedPendingOff disarms if DisplayStatus.Off is not observed within 5000 ms.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        Check("ArmedPendingOff stays armed at 4999 ms",
+            guard.Evaluate(0, 4999) == WakeDecision.None &&
+            guard.State == WakeGuardState.ArmedPendingOff);
+        Check("ArmedPendingOff disarms at 5000 ms timeout",
+            guard.Evaluate(0, 5000) == WakeDecision.DisarmOffTimeout &&
+            guard.State == WakeGuardState.Idle);
+
+        // Brief accidental bump: stillness and 1-px jitter re-off the display after 350 ms.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        Check("ArmedPendingOff enters DisplayOff on DisplayStatus.Off",
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, 100) == WakeGuardTransition.EnteredDisplayOff &&
+            guard.State == WakeGuardState.DisplayOff);
+        Check("DisplayOff enters Verifying on DisplayStatus.On",
+            guard.OnDisplayStatusChanged(DisplayStatus.On, 1000) == WakeGuardTransition.EnteredVerifying &&
+            guard.State == WakeGuardState.Verifying);
+        Check("stillness before gap returns None", guard.Evaluate(0, 1200) == WakeDecision.None);
+        Check("1-px noise before 350 ms gap returns None",
+            guard.Evaluate(1, 1349) == WakeDecision.None &&
+            guard.State == WakeGuardState.Verifying);
+        Check("accidental bump triggers ReTurnOff at 350 ms gap",
+            guard.Evaluate(1, 1350) == WakeDecision.ReTurnOff &&
+            guard.State == WakeGuardState.ArmedPendingOff);
+        Check("subsequent DisplayStatus.Off returns to DisplayOff",
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, 1450) == WakeGuardTransition.EnteredDisplayOff &&
+            guard.State == WakeGuardState.DisplayOff);
+
+        // Brief movement stopping before 1000 ms re-offs after the 350 ms gap.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        Check("brief move stays Verifying",
+            guard.Evaluate(10, 1050) == WakeDecision.None &&
+            guard.Evaluate(10, 1300) == WakeDecision.None &&
+            guard.Evaluate(10, 1500) == WakeDecision.None);
+        Check("stop after brief move returns None at 1849 ms",
+            guard.Evaluate(0, 1849) == WakeDecision.None &&
+            guard.State == WakeGuardState.Verifying);
+        Check("stop after brief move triggers ReTurnOff at 1850 ms",
+            guard.Evaluate(0, 1850) == WakeDecision.ReTurnOff &&
+            guard.State == WakeGuardState.ArmedPendingOff);
+
+        // Sustained movement with a short pause (< 350 ms) confirms wake at 1000 ms.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        Check("sustained move starts at 1050 ms", guard.Evaluate(10, 1050) == WakeDecision.None);
+        Check("250 ms pause does not cancel move streak",
+            guard.Evaluate(0, 1250) == WakeDecision.None &&
+            guard.Evaluate(10, 1300) == WakeDecision.None);
+        Check("sustained move before 1000 ms stays Verifying",
+            guard.Evaluate(10, 1550) == WakeDecision.None &&
+            guard.Evaluate(10, 1800) == WakeDecision.None &&
+            guard.Evaluate(10, 2049) == WakeDecision.None);
+        Check("sustained move confirms wake at 2050 ms",
+            guard.Evaluate(10, 2050) == WakeDecision.ConfirmWake &&
+            guard.State == WakeGuardState.Idle);
+
+        // Delayed tick (> 350 ms gap) with active movement restarts the streak instead of re-offing.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        guard.Evaluate(10, 1050);
+        Check("delayed tick with active movement does not ReTurnOff or immediately ConfirmWake",
+            guard.Evaluate(20, 1500) == WakeDecision.None &&
+            guard.State == WakeGuardState.Verifying);
+        Check("restarted streak does not confirm at prior 2050 ms deadline",
+            guard.Evaluate(10, 1800) == WakeDecision.None &&
+            guard.Evaluate(10, 2050) == WakeDecision.None &&
+            guard.Evaluate(10, 2300) == WakeDecision.None &&
+            guard.Evaluate(10, 2499) == WakeDecision.None);
+        Check("restarted streak confirms wake at 2500 ms",
+            guard.Evaluate(10, 2500) == WakeDecision.ConfirmWake &&
+            guard.State == WakeGuardState.Idle);
+
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        Check("delayed first tick with movement returns None",
+            guard.Evaluate(10, 1400) == WakeDecision.None &&
+            guard.State == WakeGuardState.Verifying);
+
+        // Intentional input disarms every active state and is a no-op when Idle.
+        guard = new WakeGuard(1000);
+        Check("intentional input while Idle returns false",
+            !guard.OnIntentionalInput() && guard.State == WakeGuardState.Idle);
+
+        guard.OnCornerDisplayOff(0);
+        Check("intentional input disarms ArmedPendingOff",
+            guard.OnIntentionalInput() && guard.State == WakeGuardState.Idle);
+
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        Check("intentional input disarms DisplayOff",
+            guard.OnIntentionalInput() && guard.State == WakeGuardState.Idle);
+
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        Check("intentional input disarms Verifying",
+            guard.OnIntentionalInput() && guard.State == WakeGuardState.Idle);
+
+        // DisplayStatus.Off during Verifying transitions cleanly back to DisplayOff.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 1000);
+        Check("Verifying + DisplayStatus.Off returns to DisplayOff",
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, 1100) == WakeGuardTransition.EnteredDisplayOff &&
+            guard.State == WakeGuardState.DisplayOff);
+
+        // Rapid-loop protection: 3 consecutive re-offs (each within 15 s of the previous) succeed; the 4th disarms.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        var rapidReOffsOk = true;
+        for (var cycle = 0; cycle < 3; cycle++)
+        {
+            var baseMs = cycle * 1000L;
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, baseMs + 100);
+            guard.OnDisplayStatusChanged(DisplayStatus.On, baseMs + 500);
+            rapidReOffsOk &= guard.Evaluate(0, baseMs + 850) == WakeDecision.ReTurnOff &&
+                guard.State == WakeGuardState.ArmedPendingOff;
+        }
+
+        Check("first 3 rapid re-offs return ReTurnOff", rapidReOffsOk);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 3100);
+        guard.OnDisplayStatusChanged(DisplayStatus.On, 3500);
+        Check("4th rapid re-off triggers DisarmRapidLoop",
+            guard.Evaluate(0, 3850) == WakeDecision.DisarmRapidLoop &&
+            guard.State == WakeGuardState.Idle);
+
+        // Bumps spaced > 15 s apart reset the rapid counter and keep re-offing past 4 cycles.
+        guard = new WakeGuard(1000);
+        guard.OnCornerDisplayOff(0);
+        guard.OnDisplayStatusChanged(DisplayStatus.Off, 100);
+        var spacedBumpsOk = true;
+        for (var cycle = 0; cycle < 5; cycle++)
+        {
+            var wakeMs = 1000L + cycle * 20_000L;
+            guard.OnDisplayStatusChanged(DisplayStatus.On, wakeMs);
+            spacedBumpsOk &= guard.Evaluate(0, wakeMs + 350) == WakeDecision.ReTurnOff &&
+                guard.State == WakeGuardState.ArmedPendingOff;
+            guard.OnDisplayStatusChanged(DisplayStatus.Off, wakeMs + 450);
+        }
+
+        Check("spaced bumps > 15 s apart keep returning ReTurnOff past 4 cycles", spacedBumpsOk);
+
+        // AppConfig.WakeHoldMilliseconds default and clamping.
+        Check("default WakeHoldMilliseconds is 1000", new AppConfig().WakeHoldMilliseconds == 1000);
+        Check("negative WakeHoldMilliseconds clamps to 0",
+            new AppConfig { WakeHoldMilliseconds = -1 }.Normalize().WakeHoldMilliseconds == 0);
+        Check("zero WakeHoldMilliseconds stays 0",
+            new AppConfig { WakeHoldMilliseconds = 0 }.Normalize().WakeHoldMilliseconds == 0);
+        Check("1000 WakeHoldMilliseconds stays 1000",
+            new AppConfig { WakeHoldMilliseconds = 1000 }.Normalize().WakeHoldMilliseconds == 1000);
+        Check("excessive WakeHoldMilliseconds clamps to 5000",
+            new AppConfig { WakeHoldMilliseconds = 99999 }.Normalize().WakeHoldMilliseconds == 5000);
+
+        // Native x64 struct sizes and offsets for power notifications and raw input.
+        Check("POWERBROADCAST_SETTING_HEADER size is 20",
+            Marshal.SizeOf<NativeMethods.POWERBROADCAST_SETTING_HEADER>() == 20);
+        Check("RAWINPUTDEVICE size is 16",
+            Marshal.SizeOf<NativeMethods.RAWINPUTDEVICE>() == 16);
+        Check("RAWINPUTHEADER size is 24",
+            Marshal.SizeOf<NativeMethods.RAWINPUTHEADER>() == 24);
+        Check("RAWMOUSE size is 24",
+            Marshal.SizeOf<NativeMethods.RAWMOUSE>() == 24);
+        Check("RAWMOUSE.ButtonFlags offset is 4",
+            Marshal.OffsetOf<NativeMethods.RAWMOUSE>(nameof(NativeMethods.RAWMOUSE.ButtonFlags)) == (nint)4);
+        Check("RAWMOUSE.LastX offset is 12",
+            Marshal.OffsetOf<NativeMethods.RAWMOUSE>(nameof(NativeMethods.RAWMOUSE.LastX)) == (nint)12);
+        Check("RAWMOUSE.LastY offset is 16",
+            Marshal.OffsetOf<NativeMethods.RAWMOUSE>(nameof(NativeMethods.RAWMOUSE.LastY)) == (nint)16);
+        Check("RAWKEYBOARD size is 16",
+            Marshal.SizeOf<NativeMethods.RAWKEYBOARD>() == 16);
+        Check("RAWKEYBOARD.Flags offset is 2",
+            Marshal.OffsetOf<NativeMethods.RAWKEYBOARD>(nameof(NativeMethods.RAWKEYBOARD.Flags)) == (nint)2);
+        Check("RAWKEYBOARD.VKey offset is 6",
+            Marshal.OffsetOf<NativeMethods.RAWKEYBOARD>(nameof(NativeMethods.RAWKEYBOARD.VKey)) == (nint)6);
+        Check("RAWINPUT size is 48",
+            Marshal.SizeOf<NativeMethods.RAWINPUT>() == 48);
+        Check("RAWINPUT.Data offset is 24",
+            Marshal.OffsetOf<NativeMethods.RAWINPUT>(nameof(NativeMethods.RAWINPUT.Data)) == (nint)24);
 
         var summary = $"selftest {(failures == 0 ? "PASS" : "FAIL")} checks={checks} failures={failures}";
         Console.WriteLine(summary);

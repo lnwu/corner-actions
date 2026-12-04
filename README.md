@@ -10,6 +10,9 @@ corner of the screen and the display turns off.
 - **Won't fire** while you drag, while the screen is locked, during a
   presentation, or in an exclusive full-screen game
 - **One action**, and it is not a lock: the session stays unlocked
+- **Accidental-wake guard** — after a hot-corner display-off, brief mouse bumps
+  turn the display back off; moving continuously for 1 s, clicking, or pressing
+  a key keeps it on
 
 ## 📦 Install
 
@@ -34,7 +37,8 @@ options, tests, and internals, see [AGENTS.md](AGENTS.md).
 
 1. Start it from the shortcut. A tray icon appears and the feature is on.
 2. Push the pointer into a top corner and keep it there for 0.3 s. The display
-   turns off; move the mouse to wake it.
+   turns off; wake it by moving the mouse continuously for 1 s, clicking, or
+   pressing a key (brief bumps turn it back off).
 3. Right-click the tray icon for the menu, double-click it to pause or resume.
 
 ## ⚙️ Settings
@@ -48,6 +52,7 @@ options, tests, and internals, see [AGENTS.md](AGENTS.md).
 | `monitors` | `"primary"` | `primary` or `all` |
 | `cornerSizeDips` | `4` | 1–64, scaled by monitor DPI |
 | `dwellMilliseconds` | `300` | 0–5000 |
+| `wakeHoldMilliseconds` | `1000` | 0–5000; 0 disables accidental-wake guard |
 | `topLeft` / `topRight` | `true` | per-corner switches |
 
 Out-of-range values are clamped. Polling interval, cooldown and re-arm distance
@@ -63,6 +68,11 @@ are fixed on purpose.
   works but is easy to overshoot.
 - Idle cost is about 0.2% of one core. While a full-screen game or the lock
   screen is in front, polling drops to once a second.
+- On Windows, a brief mouse bump still wakes the display momentarily before
+  turning it back off, because Windows wakes the monitor in the kernel before
+  user-mode apps see input. Over an elevated (Admin) foreground window,
+  sustained mouse movement still wakes the display even though Windows blocks
+  background key and click notifications.
 - Log: `%LOCALAPPDATA%\CornerActions\corner-actions.log`.
 
 ## 🗑️ Uninstall

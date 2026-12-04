@@ -63,6 +63,17 @@ internal sealed class CornerDetector
     }
 
     /// <summary>
+    /// Clears only an in-progress dwell, keeping any latched fired corner and
+    /// cooldown intact. Used when a mouse button or transient suppression
+    /// interrupts detection so a parked cursor cannot re-arm and fire twice.
+    /// </summary>
+    internal void ResetDwell()
+    {
+        _dwellCorner = HotCorner.None;
+        _dwellStartMs = 0;
+    }
+
+    /// <summary>
     /// Feeds one sample of the cursor position. Returns the corner whose action
     /// should run on this sample, or <see cref="HotCorner.None"/>.
     /// </summary>

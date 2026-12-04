@@ -11,10 +11,12 @@ internal sealed class AppConfig
 {
     private const int DefaultCornerSizeDips = 4;
     private const int DefaultDwellMilliseconds = 300;
+    private const int DefaultWakeHoldMilliseconds = 1000;
 
     private const int MinCornerSizeDips = 1;
     private const int MaxCornerSizeDips = 64;
     private const int MaxDwellMilliseconds = 5000;
+    private const int MaxWakeHoldMilliseconds = 5000;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -35,6 +37,8 @@ internal sealed class AppConfig
     public int CornerSizeDips { get; set; } = DefaultCornerSizeDips;
 
     public int DwellMilliseconds { get; set; } = DefaultDwellMilliseconds;
+
+    public int WakeHoldMilliseconds { get; set; } = DefaultWakeHoldMilliseconds;
 
     public bool TopLeft { get; set; } = true;
 
@@ -125,6 +129,7 @@ internal sealed class AppConfig
 
         CornerSizeDips = Math.Clamp(CornerSizeDips, MinCornerSizeDips, MaxCornerSizeDips);
         DwellMilliseconds = Math.Clamp(DwellMilliseconds, 0, MaxDwellMilliseconds);
+        WakeHoldMilliseconds = Math.Clamp(WakeHoldMilliseconds, 0, MaxWakeHoldMilliseconds);
         return this;
     }
 }

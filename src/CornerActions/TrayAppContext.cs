@@ -36,6 +36,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private AppConfig _config;
     private Strings _strings;
     private CornerDetector _detector;
+    private WakeGuard _wakeGuard;
     private List<MonitorInfo> _monitors = [];
 
     private long _lastSessionCheckMs;
@@ -45,6 +46,10 @@ internal sealed class TrayAppContext : ApplicationContext
     private bool _suppressionLogged;
     private int _lastLoggedX = int.MinValue;
     private int _lastLoggedY = int.MinValue;
+    private int _rawMoveAccumPx;
+    private int _lastVerifyX;
+    private int _lastVerifyY;
+    private bool _hasVerifyCursor;
     private volatile bool _layoutDirty;
     private bool _disposed;
 
@@ -54,6 +59,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _options = options;
         _strings = new Strings(config.Language);
         _detector = CreateDetector(config);
+        _wakeGuard = new WakeGuard(config.WakeHoldMilliseconds);
 
         _trayIcon = AppIcon.Load();
         _icon = new NotifyIcon
@@ -67,6 +73,10 @@ internal sealed class TrayAppContext : ApplicationContext
         _messageWindow = new MessageWindow();
         _messageWindow.TaskbarCreated += OnTaskbarCreated;
         _messageWindow.AlreadyRunning += OnAlreadyRunning;
+        _messageWindow.DisplayStatusChanged += OnDisplayStatusChanged;
+        _messageWindow.PowerSuspendOrResume += OnPowerSuspendOrResume;
+        _messageWindow.IntentionalWakeInput += OnIntentionalWakeInput;
+        _messageWindow.RawMouseMoved += OnRawMouseMoved;
 
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
@@ -74,12 +84,13 @@ internal sealed class TrayAppContext : ApplicationContext
         _timer.Tick += OnTick;
 
         RebuildLayout("startup");
-        ApplyEnabled();
+        SyncRuntimeState();
         _icon.Visible = true;
 
         Log.Info(
             $"started enabled={_config.Enabled} scope={_config.Monitors} " +
             $"cornerSizeDips={_config.CornerSizeDips} dwellMs={_config.DwellMilliseconds} " +
+            $"wakeHoldMs={_config.WakeHoldMilliseconds} " +
             $"topLeft={_config.TopLeft} topRight={_config.TopRight} " +
             $"mode={(_options.DryRun ? "dry-run" : "live")} lang={_strings.Code} monitors={_monitors.Count}");
     }
@@ -97,9 +108,15 @@ internal sealed class TrayAppContext : ApplicationContext
             _timer.Stop();
             _timer.Dispose();
 
+            _wakeGuard.Reset();
+
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _messageWindow.TaskbarCreated -= OnTaskbarCreated;
             _messageWindow.AlreadyRunning -= OnAlreadyRunning;
+            _messageWindow.DisplayStatusChanged -= OnDisplayStatusChanged;
+            _messageWindow.PowerSuspendOrResume -= OnPowerSuspendOrResume;
+            _messageWindow.IntentionalWakeInput -= OnIntentionalWakeInput;
+            _messageWindow.RawMouseMoved -= OnRawMouseMoved;
             _messageWindow.Dispose();
 
             _icon.Visible = false;
@@ -114,21 +131,6 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (_layoutDirty)
-        {
-            RebuildLayout("display-changed");
-        }
-
-        if (_monitors.Count == 0)
-        {
-            if (Environment.TickCount64 - _lastLayoutAttemptMs >= LayoutRetryIntervalMs)
-            {
-                RebuildLayout("retry");
-            }
-
-            return;
-        }
-
         var now = Environment.TickCount64;
 
         if (now - _lastSessionCheckMs >= SessionCheckIntervalMs)
@@ -139,9 +141,36 @@ internal sealed class TrayAppContext : ApplicationContext
             if (suppressed != _sessionSuppressed)
             {
                 _sessionSuppressed = suppressed;
-                _timer.Interval = suppressed ? SuppressedPollIntervalMs : PollIntervalMs;
+                if (suppressed && _wakeGuard.State != WakeGuardState.Idle)
+                {
+                    _wakeGuard.Reset();
+                    Log.Info("wake-guard disarmed reason=session-suppressed");
+                }
+
+                SyncRuntimeState();
                 Log.Info($"session suppressed={suppressed} pollMs={_timer.Interval}");
             }
+        }
+
+        if (_wakeGuard.State != WakeGuardState.Idle)
+        {
+            HandleWakeGuardTick(now);
+            return;
+        }
+
+        if (_layoutDirty)
+        {
+            RebuildLayout("display-changed");
+        }
+
+        if (_monitors.Count == 0)
+        {
+            if (now - _lastLayoutAttemptMs >= LayoutRetryIntervalMs)
+            {
+                RebuildLayout("retry");
+            }
+
+            return;
         }
 
         var mouseDown = SessionState.AnyMouseButtonDown();
@@ -153,7 +182,7 @@ internal sealed class TrayAppContext : ApplicationContext
                 Log.Info($"suppressed session={_sessionSuppressed} mouseDown={mouseDown}");
             }
 
-            _detector.Reset();
+            _detector.ResetDwell();
             return;
         }
 
@@ -193,6 +222,79 @@ internal sealed class TrayAppContext : ApplicationContext
         }
     }
 
+    private void HandleWakeGuardTick(long now)
+    {
+        if (_sessionSuppressed)
+        {
+            _wakeGuard.Reset();
+            Log.Info("wake-guard disarmed reason=session-suppressed");
+            SyncRuntimeState();
+            return;
+        }
+
+        var movePx = 0;
+        if (_wakeGuard.State == WakeGuardState.Verifying)
+        {
+            if (SessionState.AnyMouseButtonDown())
+            {
+                _wakeGuard.OnIntentionalInput();
+                Log.Info("wake-guard cancelled reason=mouse-button");
+                SyncRuntimeState();
+                return;
+            }
+
+            if (!NativeMethods.GetCursorPos(out var cursor))
+            {
+                _wakeGuard.Reset();
+                Log.Info("wake-guard disarmed reason=cursor-unavailable");
+                SyncRuntimeState();
+                return;
+            }
+
+            var cursorDelta = _hasVerifyCursor
+                ? (int)Math.Min(int.MaxValue, Math.Abs((long)cursor.X - _lastVerifyX) + Math.Abs((long)cursor.Y - _lastVerifyY))
+                : 0;
+            _lastVerifyX = cursor.X;
+            _lastVerifyY = cursor.Y;
+            _hasVerifyCursor = true;
+            movePx = Math.Max(_rawMoveAccumPx, cursorDelta);
+            _rawMoveAccumPx = 0;
+        }
+
+        var decision = _wakeGuard.Evaluate(movePx, now);
+        switch (decision)
+        {
+            case WakeDecision.ConfirmWake:
+                Log.Info("wake-guard confirmed reason=sustained-move");
+                SyncRuntimeState();
+                break;
+
+            case WakeDecision.ReTurnOff:
+                if (DisplayPower.TryTurnOff(_messageWindow.Handle, out var errorCode))
+                {
+                    Log.Info("wake-guard action=monitor-off result=ok");
+                }
+                else
+                {
+                    _wakeGuard.Reset();
+                    Log.Warn($"wake-guard action=monitor-off result=failed win32={errorCode}");
+                }
+
+                SyncRuntimeState();
+                break;
+
+            case WakeDecision.DisarmOffTimeout:
+                Log.Info("wake-guard disarmed reason=off-timeout");
+                SyncRuntimeState();
+                break;
+
+            case WakeDecision.DisarmRapidLoop:
+                Log.Warn("wake-guard disarmed reason=rapid-loop");
+                SyncRuntimeState();
+                break;
+        }
+    }
+
     private void Fire(HotCorner corner)
     {
         TriggerCount++;
@@ -200,14 +302,102 @@ internal sealed class TrayAppContext : ApplicationContext
         if (_options.DryRun)
         {
             Log.Info($"trigger corner={Describe(corner)} action=monitor-off mode=dry-run");
+            return;
         }
-        else if (DisplayPower.TryTurnOff(_messageWindow.Handle, out var errorCode))
+
+        if (_messageWindow.HasDisplayStatusNotification && _config.WakeHoldMilliseconds > 0)
+        {
+            _wakeGuard.OnCornerDisplayOff(Environment.TickCount64);
+            SyncRuntimeState();
+        }
+
+        if (DisplayPower.TryTurnOff(_messageWindow.Handle, out var errorCode))
         {
             Log.Info($"trigger corner={Describe(corner)} action=monitor-off result=ok");
         }
         else
         {
+            _wakeGuard.Reset();
             Log.Warn($"trigger corner={Describe(corner)} action=monitor-off result=failed win32={errorCode}");
+        }
+
+        SyncRuntimeState();
+    }
+
+    private void OnDisplayStatusChanged(DisplayStatus status)
+    {
+        var now = Environment.TickCount64;
+
+        if (_wakeGuard.State == WakeGuardState.DisplayOff && status == DisplayStatus.On)
+        {
+            var suppressed = SessionState.ShouldSkipAction();
+            _lastSessionCheckMs = now;
+            if (suppressed != _sessionSuppressed)
+            {
+                _sessionSuppressed = suppressed;
+                Log.Info($"session suppressed={suppressed} pollMs={(suppressed ? SuppressedPollIntervalMs : PollIntervalMs)}");
+            }
+
+            if (_sessionSuppressed)
+            {
+                _wakeGuard.Reset();
+                Log.Info("wake-guard disarmed reason=session-suppressed");
+                SyncRuntimeState();
+                return;
+            }
+        }
+
+        var transition = _wakeGuard.OnDisplayStatusChanged(status, now);
+        if (transition == WakeGuardTransition.EnteredDisplayOff)
+        {
+            _rawMoveAccumPx = 0;
+            _hasVerifyCursor = false;
+            Log.Info("wake-guard state=display-off");
+            SyncRuntimeState();
+        }
+        else if (transition == WakeGuardTransition.EnteredVerifying)
+        {
+            _rawMoveAccumPx = 0;
+            if (NativeMethods.GetCursorPos(out var cursor))
+            {
+                _lastVerifyX = cursor.X;
+                _lastVerifyY = cursor.Y;
+                _hasVerifyCursor = true;
+            }
+            else
+            {
+                _hasVerifyCursor = false;
+            }
+
+            Log.Info($"wake-guard state=verifying holdMs={_config.WakeHoldMilliseconds}");
+            SyncRuntimeState();
+        }
+    }
+
+    private void OnPowerSuspendOrResume()
+    {
+        if (_wakeGuard.State != WakeGuardState.Idle)
+        {
+            _wakeGuard.Reset();
+            Log.Info("wake-guard disarmed reason=power-suspend");
+            SyncRuntimeState();
+        }
+    }
+
+    private void OnIntentionalWakeInput(string reason)
+    {
+        if (_wakeGuard.OnIntentionalInput())
+        {
+            Log.Info($"wake-guard cancelled reason={reason}");
+            SyncRuntimeState();
+        }
+    }
+
+    private void OnRawMouseMoved(int distance)
+    {
+        if (_wakeGuard.State == WakeGuardState.Verifying)
+        {
+            _rawMoveAccumPx = (int)Math.Min(int.MaxValue, (long)_rawMoveAccumPx + distance);
         }
     }
 
@@ -240,8 +430,17 @@ internal sealed class TrayAppContext : ApplicationContext
         _layoutDirty = false;
         _lastLayoutAttemptMs = Environment.TickCount64;
 
-        _monitors = MonitorLayout.Select(MonitorLayout.Query(), _config.Scope);
-        _detector.Reset();
+        var nextMonitors = MonitorLayout.Select(MonitorLayout.Query(), _config.Scope);
+        var unchanged = _monitors.SequenceEqual(nextMonitors);
+        _monitors = nextMonitors;
+        if (unchanged)
+        {
+            _detector.ResetDwell();
+        }
+        else
+        {
+            _detector.Reset();
+        }
 
         if (reason != "retry")
         {
@@ -254,18 +453,42 @@ internal sealed class TrayAppContext : ApplicationContext
         _config.Enabled = !_config.Enabled;
         _config.Save();
         _detector.Reset();
-        ApplyEnabled();
+        _wakeGuard.Reset();
+        SyncRuntimeState();
         Log.Info($"toggled enabled={_config.Enabled}");
     }
 
     /// <summary>
-    /// Shows the enabled state in the tooltip and stops polling while disabled, so
-    /// a switched-off app costs no timer ticks at all.
+    /// Synchronises the tray tooltip, polling timer, and Raw Input registration
+    /// with the current enabled, wake-guard, and session-suppression states.
     /// </summary>
-    private void ApplyEnabled()
+    private void SyncRuntimeState()
     {
         _icon.Text = _config.Enabled ? _strings.TooltipEnabled : _strings.TooltipDisabled;
-        _timer.Enabled = _config.Enabled;
+
+        if (!_config.Enabled)
+        {
+            _timer.Enabled = false;
+            _messageWindow.SetRawInputEnabled(false);
+            return;
+        }
+
+        _messageWindow.SetRawInputEnabled(_wakeGuard.State != WakeGuardState.Idle);
+
+        if (_wakeGuard.State == WakeGuardState.DisplayOff)
+        {
+            _timer.Enabled = false;
+        }
+        else if (_wakeGuard.State != WakeGuardState.Idle)
+        {
+            _timer.Interval = PollIntervalMs;
+            _timer.Enabled = true;
+        }
+        else
+        {
+            _timer.Interval = _sessionSuppressed ? SuppressedPollIntervalMs : PollIntervalMs;
+            _timer.Enabled = true;
+        }
     }
 
     private void OnIconMouseUp(object? sender, MouseEventArgs e)
@@ -330,9 +553,10 @@ internal sealed class TrayAppContext : ApplicationContext
         _config = reloaded;
         _strings = new Strings(_config.Language);
         _detector = CreateDetector(_config);
+        _wakeGuard = new WakeGuard(_config.WakeHoldMilliseconds);
         RebuildLayout("config-reload");
-        ApplyEnabled();
-        Log.Info($"config reloaded enabled={_config.Enabled} language={_config.Language}");
+        SyncRuntimeState();
+        Log.Info($"config reloaded enabled={_config.Enabled} language={_config.Language} wakeHoldMs={_config.WakeHoldMilliseconds}");
     }
 
     private void OpenConfigFile()
