@@ -8,11 +8,6 @@ internal sealed class Strings
 {
     private readonly bool _chinese;
 
-    internal Strings(AppConfig config)
-        : this(config.Language)
-    {
-    }
-
     internal Strings(string language)
     {
         _chinese = language switch

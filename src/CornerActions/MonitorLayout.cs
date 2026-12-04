@@ -24,10 +24,6 @@ internal readonly record struct MonitorInfo(
     bool TopLeftHot = true,
     bool TopRightHot = true)
 {
-    internal int Width => Right - Left;
-
-    internal int Height => Bottom - Top;
-
     internal bool Contains(int x, int y) => x >= Left && x < Right && y >= Top && y < Bottom;
 }
 

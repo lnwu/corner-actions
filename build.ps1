@@ -22,13 +22,18 @@ $ErrorActionPreference = "Stop"
 $project = Join-Path $PSScriptRoot "src/CornerActions/CornerActions.csproj"
 $target = Join-Path $PSScriptRoot $Output
 
+$publishArgs = @("publish", $project, "-c", "Release", "-o", $target)
 if ($SelfContained) {
-    dotnet publish $project -c Release -r win-x64 --self-contained true `
-        -p:IncludeNativeLibrariesForSelfExtract=true `
-        -p:EnableCompressionInSingleFile=true `
-        -o $target
-} else {
-    dotnet publish $project -c Release -r win-x64 --self-contained false -o $target
+    $publishArgs += @(
+        "--self-contained", "true",
+        "-p:IncludeNativeLibrariesForSelfExtract=true",
+        "-p:EnableCompressionInSingleFile=true"
+    )
+}
+
+dotnet @publishArgs
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
 }
 
 Write-Host "published to $target"

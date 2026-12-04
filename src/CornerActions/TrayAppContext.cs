@@ -27,13 +27,6 @@ internal sealed class TrayAppContext : ApplicationContext
     private const int LayoutRetryIntervalMs = 2000;
     private const int CursorErrorLogIntervalMs = 60_000;
 
-    /// <summary>
-    /// Fixed rather than configurable: after the display turns off, the next mouse
-    /// movement turns it back on, and a second trigger during that window would
-    /// look like the feature is fighting the user.
-    /// </summary>
-    private const int CooldownMilliseconds = 2000;
-
     private readonly StartupOptions _options;
     private readonly NotifyIcon _icon;
     private readonly System.Windows.Forms.Timer _timer;
@@ -53,22 +46,19 @@ internal sealed class TrayAppContext : ApplicationContext
     private int _lastLoggedX = int.MinValue;
     private int _lastLoggedY = int.MinValue;
     private volatile bool _layoutDirty;
-    private int _triggerCount;
     private bool _disposed;
 
     internal TrayAppContext(AppConfig config, StartupOptions options)
     {
         _config = config;
         _options = options;
-        _strings = new Strings(config);
+        _strings = new Strings(config.Language);
         _detector = CreateDetector(config);
 
         _trayIcon = AppIcon.Load();
         _icon = new NotifyIcon
         {
             Icon = _trayIcon,
-            Visible = true,
-            Text = _strings.TooltipEnabled,
         };
 
         _icon.MouseUp += OnIconMouseUp;
@@ -85,6 +75,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         RebuildLayout("startup");
         ApplyEnabled();
+        _icon.Visible = true;
 
         Log.Info(
             $"started enabled={_config.Enabled} scope={_config.Monitors} " +
@@ -93,12 +84,9 @@ internal sealed class TrayAppContext : ApplicationContext
             $"mode={(_options.DryRun ? "dry-run" : "live")} lang={_strings.Code} monitors={_monitors.Count}");
     }
 
-    /// <summary>Raised for every action, after the display command was attempted.</summary>
-    internal event Action<HotCorner>? Triggered;
-
     internal IReadOnlyList<MonitorInfo> ActiveMonitors => _monitors;
 
-    internal int TriggerCount => Volatile.Read(ref _triggerCount);
+    internal int TriggerCount { get; private set; }
 
     protected override void ExitThreadCore()
     {
@@ -118,7 +106,7 @@ internal sealed class TrayAppContext : ApplicationContext
             _icon.Dispose();
             _trayIcon.Dispose();
 
-            Log.Info($"stopped triggers={_triggerCount}");
+            Log.Info($"stopped triggers={TriggerCount}");
         }
 
         base.ExitThreadCore();
@@ -207,7 +195,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void Fire(HotCorner corner)
     {
-        Interlocked.Increment(ref _triggerCount);
+        TriggerCount++;
 
         if (_options.DryRun)
         {
@@ -221,8 +209,6 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             Log.Warn($"trigger corner={Describe(corner)} action=monitor-off result=failed win32={errorCode}");
         }
-
-        Triggered?.Invoke(corner);
     }
 
     private void OnTaskbarCreated()
@@ -342,7 +328,7 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         _config = reloaded;
-        _strings = new Strings(_config);
+        _strings = new Strings(_config.Language);
         _detector = CreateDetector(_config);
         RebuildLayout("config-reload");
         ApplyEnabled();
@@ -368,7 +354,7 @@ internal sealed class TrayAppContext : ApplicationContext
     }
 
     private static CornerDetector CreateDetector(AppConfig config) =>
-        new(config.CornerSizeDips, config.DwellMilliseconds, CooldownMilliseconds);
+        new(config.CornerSizeDips, config.DwellMilliseconds);
 
     private static string Describe(HotCorner corner) => corner switch
     {

@@ -6,7 +6,6 @@ namespace CornerActions;
 internal static class SessionState
 {
     // QUERY_USER_NOTIFICATION_STATE values that mean "do not interrupt".
-    private const int QunsUndefined = 0;
     private const int QunsNotPresent = 1;        // locked, UAC secure desktop, screensaver
     private const int QunsRunningD3DFullScreen = 3;
     private const int QunsPresentationMode = 4;
@@ -28,7 +27,7 @@ internal static class SessionState
             return false;
         }
 
-        return state is QunsUndefined or QunsNotPresent
+        return state is QunsNotPresent
             or QunsRunningD3DFullScreen or QunsPresentationMode;
     }
 

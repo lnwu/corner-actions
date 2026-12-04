@@ -32,20 +32,25 @@ internal sealed class CornerDetector
     /// </summary>
     private const int HysteresisPx = 4;
 
+    /// <summary>
+    /// Fixed rather than configurable: after the display turns off, the next mouse
+    /// movement turns it back on, and a second trigger during that window would
+    /// look like the feature is fighting the user.
+    /// </summary>
+    private const int CooldownMs = 2000;
+
     private readonly int _cornerSizeDips;
     private readonly int _dwellMs;
-    private readonly int _cooldownMs;
 
     private HotCorner _dwellCorner = HotCorner.None;
     private long _dwellStartMs;
     private HotCorner _firedCorner = HotCorner.None;
     private long _cooldownUntilMs;
 
-    internal CornerDetector(int cornerSizeDips, int dwellMs, int cooldownMs)
+    internal CornerDetector(int cornerSizeDips, int dwellMs)
     {
         _cornerSizeDips = Math.Max(1, cornerSizeDips);
         _dwellMs = Math.Max(0, dwellMs);
-        _cooldownMs = Math.Max(0, cooldownMs);
     }
 
     /// <summary>Forgets all state, e.g. after the monitor layout changed.</summary>
@@ -69,21 +74,19 @@ internal sealed class CornerDetector
         int cursorY,
         long nowMs)
     {
-        var hit = HitTest(monitors, topLeftEnabled, topRightEnabled, cursorX, cursorY, 0);
-
         // A corner that already fired stays latched until the pointer leaves it by
         // HysteresisPx, so a parked pointer can never fire twice.
         if (_firedCorner != HotCorner.None)
         {
             if (HitTest(monitors, topLeftEnabled, topRightEnabled, cursorX, cursorY, HysteresisPx) == _firedCorner)
             {
-                _dwellCorner = HotCorner.None;
                 return HotCorner.None;
             }
 
             _firedCorner = HotCorner.None;
         }
 
+        var hit = HitTest(monitors, topLeftEnabled, topRightEnabled, cursorX, cursorY, 0);
         if (hit == HotCorner.None)
         {
             _dwellCorner = HotCorner.None;
@@ -104,7 +107,7 @@ internal sealed class CornerDetector
 
         _firedCorner = hit;
         _dwellCorner = HotCorner.None;
-        _cooldownUntilMs = nowMs + _cooldownMs;
+        _cooldownUntilMs = nowMs + CooldownMs;
         return hit;
     }
 

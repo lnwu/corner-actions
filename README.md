@@ -22,12 +22,13 @@ Windows 10 or 11, x64. Running it needs the
 No release yet, so build it once:
 
 ```powershell
-.\build.ps1
+powershell -ExecutionPolicy Bypass -File build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1
 ```
 
 That installs to `%LOCALAPPDATA%\Programs\CornerActions` and adds a **Corner
-Actions** desktop shortcut. Updating is the same `deploy.ps1` again.
+Actions** desktop shortcut. Updating is the same `deploy.ps1` again. For build
+options, tests, and internals, see [AGENTS.md](AGENTS.md).
 
 ## ✋ Use it
 
@@ -66,7 +67,7 @@ are fixed on purpose.
 
 ## 🗑️ Uninstall
 
-Quit from the tray menu, turn **Start with Windows** off, then delete
+Turn **Start with Windows** off in the tray menu, quit, then delete
 `%LOCALAPPDATA%\Programs\CornerActions`, the desktop shortcut,
 `%APPDATA%\CornerActions` (settings) and `%LOCALAPPDATA%\CornerActions` (log).
 

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace CornerActions;
 
@@ -10,12 +9,12 @@ namespace CornerActions;
 /// </summary>
 internal sealed class AppConfig
 {
-    internal const int DefaultCornerSizeDips = 4;
-    internal const int DefaultDwellMilliseconds = 300;
+    private const int DefaultCornerSizeDips = 4;
+    private const int DefaultDwellMilliseconds = 300;
 
-    internal const int MinCornerSizeDips = 1;
-    internal const int MaxCornerSizeDips = 64;
-    internal const int MaxDwellMilliseconds = 5000;
+    private const int MinCornerSizeDips = 1;
+    private const int MaxCornerSizeDips = 64;
+    private const int MaxDwellMilliseconds = 5000;
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -24,7 +23,6 @@ internal sealed class AppConfig
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
         WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
     public string Language { get; set; } = "auto";
@@ -42,12 +40,10 @@ internal sealed class AppConfig
 
     public bool TopRight { get; set; } = true;
 
-    [JsonIgnore]
     internal MonitorScope Scope => string.Equals(Monitors, "all", StringComparison.OrdinalIgnoreCase)
         ? MonitorScope.All
         : MonitorScope.Primary;
 
-    [JsonIgnore]
     internal static string FilePath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "CornerActions",
@@ -58,7 +54,6 @@ internal sealed class AppConfig
     /// <see cref="Save"/> then refuses to write while that file still exists, so a
     /// menu click cannot replace the user's half-edited file with defaults.
     /// </summary>
-    [JsonIgnore]
     internal bool LoadFailed { get; private init; }
 
     /// <summary>

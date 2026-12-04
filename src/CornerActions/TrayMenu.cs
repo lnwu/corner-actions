@@ -21,9 +21,6 @@ internal enum TrayCommand
 /// </summary>
 internal static class TrayMenu
 {
-    /// <summary>Number of items the menu always contains, separators included.</summary>
-    internal const int ItemCount = 11;
-
     /// <summary>
     /// Builds the menu. Callers own the returned handle and must destroy it.
     /// </summary>

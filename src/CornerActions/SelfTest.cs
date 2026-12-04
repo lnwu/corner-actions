@@ -6,16 +6,15 @@ namespace CornerActions;
 /// </summary>
 internal static class SelfTest
 {
-    private static int _failures;
-    private static int _checks;
-
     internal static int Run()
     {
+        var checks = 0;
+        var failures = 0;
+
         Console.WriteLine("corner-actions selftest");
 
         // A 1920x1080 primary display at 100% scaling.
         MonitorInfo[] primary = [Monitor(0, 0, 1920, 1080)];
-        var m = primary[0];
 
         // Entering the corner is not enough; the pointer has to stay for 300 ms.
         var detector = NewDetector();
@@ -179,20 +178,34 @@ internal static class SelfTest
         Check("tray menu builds", menu != IntPtr.Zero);
         if (menu != IntPtr.Zero)
         {
-            Check("tray menu item count", NativeMethods.GetMenuItemCount(menu) == TrayMenu.ItemCount);
+            Check("tray menu item count", NativeMethods.GetMenuItemCount(menu) == 11);
             NativeMethods.DestroyMenu(menu);
         }
 
         // Corner size never collapses to zero, even for a 1 DIP configuration.
-        Check("corner size clamps to 2 px", MonitorLayout.CornerSizePx(m, 1) == 2);
+        Check("corner size clamps to 2 px", MonitorLayout.CornerSizePx(primary[0], 1) == 2);
 
-        var summary = $"selftest {(_failures == 0 ? "PASS" : "FAIL")} checks={_checks} failures={_failures}";
+        var summary = $"selftest {(failures == 0 ? "PASS" : "FAIL")} checks={checks} failures={failures}";
         Console.WriteLine(summary);
         Log.Info(summary);
-        return _failures == 0 ? 0 : 1;
+        return failures == 0 ? 0 : 1;
+
+        void Check(string name, bool condition)
+        {
+            checks++;
+            if (condition)
+            {
+                Console.WriteLine($"ok   {name}");
+                return;
+            }
+
+            failures++;
+            Console.WriteLine($"FAIL {name}");
+            Log.Error($"selftest check failed name=\"{name}\"");
+        }
     }
 
-    private static CornerDetector NewDetector() => new(cornerSizeDips: 4, dwellMs: 300, cooldownMs: 2000);
+    private static CornerDetector NewDetector() => new(cornerSizeDips: 4, dwellMs: 300);
 
     private static MonitorInfo Monitor(int left, int top, int width, int height, int dpi = 96, bool primary = true) =>
         new(
@@ -203,18 +216,4 @@ internal static class SelfTest
             top + height,
             dpi,
             primary);
-
-    private static void Check(string name, bool condition)
-    {
-        _checks++;
-        if (condition)
-        {
-            Console.WriteLine($"ok   {name}");
-            return;
-        }
-
-        _failures++;
-        Console.WriteLine($"FAIL {name}");
-        Log.Error($"selftest check failed name=\"{name}\"");
-    }
 }

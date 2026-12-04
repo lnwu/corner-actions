@@ -42,16 +42,8 @@ internal static class Program
         // Applies ApplicationHighDpiMode=PerMonitorV2 from the project file.
         ApplicationConfiguration.Initialize();
 
-        var config = AppConfig.Load();
-
-        if (options.EndToEnd)
-        {
-            // The test must not depend on the user's current settings.
-            config.Enabled = true;
-            config.Monitors = "primary";
-            config.TopLeft = true;
-            config.CornerSizeDips = Math.Max(config.CornerSizeDips, AppConfig.DefaultCornerSizeDips);
-        }
+        // --e2e uses default settings so it neither depends on nor creates user config.
+        var config = options.EndToEnd ? new AppConfig() : AppConfig.Load();
 
         var context = new TrayAppContext(config, options);
 

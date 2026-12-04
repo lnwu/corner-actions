@@ -1,7 +1,7 @@
 # Agent guide
 
 Tray-only Windows app: rest the pointer in a top corner and the display turns off.
-`README.md` is the user-facing document; everything about the internals is here.
+[README.md](README.md) is the user-facing document; everything about the internals is here.
 
 ## Build, test, deploy
 
@@ -35,6 +35,8 @@ System.Drawing on .NET Framework renders PNG-compressed frames as garbage; the
 
 ## Layout
 
+C# files below live under `src/CornerActions/`.
+
 | File | Responsibility |
 | --- | --- |
 | `Program.cs` | Entry point, console attachment, single instance, mode dispatch |
@@ -53,32 +55,12 @@ System.Drawing on .NET Framework renders PNG-compressed frames as garbage; the
 | `Log.cs` | English, size-capped file log that never throws |
 | `AutoStart.cs` | `HKCU\...\Run` entry |
 | `MessageWindow.cs` | Hidden window for `TaskbarCreated` and the second-copy notice |
-| `SelfTest.cs` | Assertions over `CornerDetector`, `Strings`, `AppIcon`, `TrayMenu` |
+| `SelfTest.cs` | Assertions over `CornerDetector`, `MonitorLayout`, `Strings`, `AppIcon`, `TrayMenu` |
 | `E2ERunner.cs` | Dry-run drive of the real app with a parked pointer |
+| `build.ps1` | Publishes `CornerActions.exe` into `dist/` (framework-dependent or `-SelfContained`) |
 | `scripts/deploy.ps1` | Installs the published exe, refreshes the desktop shortcut and its cached icon |
 | `scripts/make-icon.ps1` | Regenerates `assets/app.ico` |
 | `assets/app.ico` | The one copy of the artwork: exe icon and tray icon |
-
-## How the feature works
-
-1. `TrayAppContext` runs a 50 ms `System.Windows.Forms.Timer`, stopped while the
-   app is disabled. Each tick: rebuild the monitor cache if a display change was
-   signalled or the cache is empty; refresh the session guard at most every
-   250 ms; reset the detector and return when suppressed or a mouse button is
-   down. When the guard starts suppressing (locked, presentation, exclusive full
-   screen) the interval drops to 1 s and returns to 50 ms when it stops.
-2. `GetCursorPos` supplies the pointer position. A failure (locked desktop, no
-   input desktop) skips the tick; it is logged at most once a minute.
-3. `CornerDetector.Evaluate` runs the state machine: enter → dwell → fire once →
-   latch until the pointer leaves the corner by 4 px, with a 2 s cooldown.
-4. `Fire` sends `WM_SYSCOMMAND` with `SC_MONITORPOWER` and `lParam = 2` to the
-   hidden `MessageWindow` (`--dry-run` logs instead), then writes one log line
-   and raises `Triggered`.
-5. `TaskbarCreated` (also sent when the primary display DPI changes) rebuilds the
-   cache and re-adds the tray icon; `DisplaySettingsChanged` schedules the same
-   rebuild for the next tick.
-6. The menu is built on demand as a Win32 `HMENU`; `TrackPopupMenuEx` with
-   `TPM_RETURNCMD` returns the chosen command synchronously.
 
 ## Invariants
 
@@ -87,9 +69,11 @@ System.Drawing on .NET Framework renders PNG-compressed frames as garbage; the
 - All geometry is physical pixels, because the app is `PerMonitorV2`
   (`ApplicationHighDpiMode`). Never mix in logical units. WFO0003 forbids putting
   DPI settings back into `app.manifest`.
-- Rebuild the monitor cache on `TaskbarCreated` and on `DisplaySettingsChanged`.
-- Session guards run before detection. On a locked desktop `GetCursorPos` can
-  fail; treat failure as "skip this tick", not as "no corner".
+- Rebuild the monitor cache on `TaskbarCreated` (which also re-adds the tray
+  icon) and on `DisplaySettingsChanged` (flagged and rebuilt on the next tick).
+- Session guards run before detection (polled at most every 250 ms; resets the
+  detector when suppressed or a mouse button is down). On a locked desktop
+  `GetCursorPos` can fail; treat failure as "skip this tick", not as "no corner".
 - `SessionState` suppresses on `QUNS_NOT_PRESENT`, `QUNS_PRESENTATION_MODE` and
   `QUNS_RUNNING_D3D_FULL_SCREEN`, but deliberately not on `QUNS_BUSY`: that value
   also covers ordinary full-screen windows, and a full-screen terminal or video
@@ -102,34 +86,32 @@ System.Drawing on .NET Framework renders PNG-compressed frames as garbage; the
 - Log lines are `{utc} {LEVEL} key=value ...` with lowercase keys; free text is
   quoted and only used where a key cannot carry the meaning:
   `trigger corner=top-left action=monitor-off result=ok`,
-  `suppressed session=True mouseDown=False`, `layout reason=startup monitors=1`,
-  `cursor x=1 y=1 corner=none` (verbose only), `e2e start ... quns=2`.
+  `layout reason=startup scope=primary monitors=1`, `e2e start ... quns=2`, and
+  (verbose only) `suppressed session=True mouseDown=False`,
+  `cursor x=1 y=1 corner=none`.
 - UI text lives only in `Strings.cs`; Chinese is chosen by system language with
   English as the fallback.
 - Do not add configuration keys for timing internals. Poll interval, cooldown and
   hysteresis are fixed on purpose; a user cannot reason about them and the wrong
   value produces "it fires twice" bugs.
-- The poll interval is 50 ms only while the feature can actually fire. Suppressed
-  sessions drop to 1 s: a tray app waking a full-screen game 20 times a second is
-  exactly the kind of thing users blame for lost frames.
+- The `Timer` polls at 50 ms only while the feature can actually fire. It stops
+  completely while disabled and drops to 1 s during suppressed sessions: a tray
+  app waking a full-screen game 20 times a second is exactly the kind of thing
+  users blame for lost frames.
 
 ## Settings
 
-`%APPDATA%\CornerActions\config.json`, camelCase, indented, comments and trailing
-commas tolerated on read.
+User-facing keys, ranges, and defaults live in [README.md](README.md).
+Internals in `AppConfig.cs`:
 
-| Key | Range / values | Default |
-| --- | --- | --- |
-| `language` | `auto`, `en`, `zh` | `auto` |
-| `enabled` | bool | `true` |
-| `monitors` | `primary`, `all` | `primary` |
-| `cornerSizeDips` | 1–64 | `4` |
-| `dwellMilliseconds` | 0–5000 | `300` |
-| `topLeft`, `topRight` | bool | `true` |
-
-`AppConfig.Normalize()` clamps every value on read and on save; unknown or
-misspelled values fall back to the defaults. A malformed file is logged, ignored
-for that run, and only rewritten when the next setting changes.
+- `%APPDATA%\CornerActions\config.json` is camelCase, indented, and tolerates
+  comments and trailing commas on read; saves write to a `.tmp` sibling and
+  replace atomically.
+- `AppConfig.Normalize()` clamps every value on read and on save; unknown or
+  misspelled values fall back to defaults.
+- A malformed file is logged and defaults are used for that run; `Save()` checks
+  `LoadFailed` and refuses to overwrite the file while it still exists, so a
+  tray-menu toggle cannot clobber a half-edited config.
 
 ## Testing
 
@@ -142,10 +124,9 @@ for that run, and only rewritten when the next setting changes.
 `--e2e` fails at once, without moving the pointer, when another copy of the app
 is running: exit the installed copy first.
 
-`--e2e` also fails when the session reports `QUNS_NOT_PRESENT`,
-`QUNS_PRESENTATION_MODE` or `QUNS_RUNNING_D3D_FULL_SCREEN`, because the app
-suppresses actions there. Read the log line `e2e start ... quns=N` before blaming
-detection; `quns=2` (an ordinary full-screen window) no longer blocks anything.
+`--e2e` also fails when `SessionState` is suppressing (see Invariants above).
+Read the log line `e2e start ... quns=N` before blaming detection (`quns=2` is
+`QUNS_BUSY` and does not block).
 
 Never run a live (non `--dry-run`) trigger while someone is using the machine: it
 turns off their screen.
