@@ -77,7 +77,7 @@ All C# sources live flat under `src/CornerActions/`; artwork is `assets/app.ico`
 - Log lines are `{utc} {LEVEL} key=value ...` with camelCase keys; free text is
   quoted and only used where a key cannot carry the meaning:
   `trigger corner=top-left action=monitor-off result=ok`,
-  `wake-guard state=verifying holdMs=1000`,
+  `wake-guard state=verifying holdMs=500`,
   `layout reason=startup scope=primary monitors=1`, `e2e start ... quns=2`, and
   (verbose only) `suppressed session=True mouseDown=False`,
   `cursor x=1 y=1 corner=none`.

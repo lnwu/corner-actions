@@ -393,7 +393,7 @@ internal static class SelfTest
         Check("spaced bumps > 15 s apart keep returning ReTurnOff past 4 cycles", spacedBumpsOk);
 
         // AppConfig.WakeHoldMilliseconds default and clamping.
-        Check("default WakeHoldMilliseconds is 1000", new AppConfig().WakeHoldMilliseconds == 1000);
+        Check("default WakeHoldMilliseconds is 500", new AppConfig().WakeHoldMilliseconds == 500);
         Check("negative WakeHoldMilliseconds clamps to 0",
             new AppConfig { WakeHoldMilliseconds = -1 }.Normalize().WakeHoldMilliseconds == 0);
         Check("zero WakeHoldMilliseconds stays 0",

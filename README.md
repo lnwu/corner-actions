@@ -11,7 +11,7 @@ corner of the screen and the display turns off.
   presentation, or in an exclusive full-screen game
 - **One action**, and it is not a lock: the session stays unlocked
 - **Accidental-wake guard** — after a hot-corner display-off, brief mouse bumps
-  turn the display back off; moving continuously for 1 s, clicking, or pressing
+  turn the display back off; moving continuously for 0.5 s, clicking, or pressing
   a key keeps it on
 
 ## 📦 Install
@@ -39,7 +39,7 @@ For build options, tests, and internals, see [AGENTS.md](AGENTS.md).
 
 1. Start it from the shortcut. A tray icon appears and the feature is on.
 2. Push the pointer into a top corner and keep it there for 0.3 s. The display
-   turns off; wake it by moving the mouse continuously for 1 s, clicking, or
+   turns off; wake it by moving the mouse continuously for 0.5 s, clicking, or
    pressing a key (brief bumps turn it back off).
 3. Right-click the tray icon for the menu, double-click it to pause or resume.
 
@@ -54,7 +54,7 @@ For build options, tests, and internals, see [AGENTS.md](AGENTS.md).
 | `monitors` | `"primary"` | `primary` or `all` |
 | `cornerSizeDips` | `4` | 1–64, scaled by monitor DPI |
 | `dwellMilliseconds` | `300` | 0–5000 |
-| `wakeHoldMilliseconds` | `1000` | 0–5000; 0 disables accidental-wake guard |
+| `wakeHoldMilliseconds` | `500` | 0–5000; 0 disables accidental-wake guard |
 | `topLeft` / `topRight` | `true` | per-corner switches |
 
 Out-of-range values are clamped. Polling interval, cooldown and re-arm distance
